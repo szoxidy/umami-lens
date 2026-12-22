@@ -3,7 +3,7 @@ import {
   Activity, AppWindow, ArrowDownLeft, ArrowUpRight, BookOpen, Clock3, Copy, Download, ExternalLink,
   Eye, FileText, Globe2, Laptop, Link2, Mail, MapPin, MessageCircle, Monitor, MousePointerClick,
   Search, Send, Smartphone, Tablet, TrendingDown, TriangleAlert, Users, Waypoints,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import { computed, type Component } from 'vue'
 import type { MetricType } from '../types'
 import { regionCountry } from '../utils/labels'

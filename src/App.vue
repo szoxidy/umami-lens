@@ -1,34 +1,38 @@
 <script setup lang="ts">
-import { Menu, Moon, Sun } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Menu, Moon, Sun } from '@lucide/vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppShell from './components/AppShell.vue'
 import BrandMark from './components/BrandMark.vue'
 import LoginView from './views/LoginView.vue'
 import OverviewView from './views/OverviewView.vue'
-import RealtimeView from './views/RealtimeView.vue'
-import SettingsView from './views/SettingsView.vue'
-import SiteDetailView from './views/SiteDetailView.vue'
-import { ApiClient } from './api/client'
-import { createDemoRealtime, demoSnapshots, demoWebsites, demoPeriod, filterDemo } from './demo/data'
+import { ApiClient, cacheTtl, detailMetricTypes, isAbortError } from './api/client'
 import { metricTypes } from './types'
-import type { AuthUser, MetricFilter, Page, RangeKey, RealtimeSnapshot, SiteSnapshot, Theme, Website } from './types'
+import type { MetricFilter, MetricType, Page, RangeKey, RealtimeSnapshot, SiteSnapshot, Theme, Website } from './types'
 import { dateRange, rangeUnit } from './utils/format'
+
+const RealtimeView = defineAsyncComponent(() => import('./views/RealtimeView.vue'))
+const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'))
+const SiteDetailView = defineAsyncComponent(() => import('./views/SiteDetailView.vue'))
 
 const api = new ApiClient()
 const isDemo = new URLSearchParams(window.location.search).get('demo') === '1'
+const demoModulePromise = isDemo ? import('./demo/data') : undefined
+let demoData: typeof import('./demo/data') | undefined
 const page = ref<Page>('overview')
 const theme = ref<Theme>((localStorage.getItem('umami-lens-theme') as Theme) || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
 const collapsed = ref(false)
 const drawerOpen = ref(false)
 const range = ref<RangeKey>('30d')
 const periodOffset = ref(0)
-const websites = ref<Website[]>(isDemo ? demoWebsites : [])
-const snapshots = ref<Record<string, SiteSnapshot>>(isDemo ? { ...demoSnapshots } : {})
-const realtime = ref<Record<string, RealtimeSnapshot>>(isDemo ? Object.fromEntries(demoWebsites.map((site) => [site.id, createDemoRealtime(site.id)])) : {})
-const selectedSite = ref<Website | undefined>(websites.value[0])
-const user = ref<AuthUser | undefined>()
+const websites = ref<Website[]>([])
+const snapshots = ref<Record<string, SiteSnapshot>>({})
+const realtime = ref<Record<string, RealtimeSnapshot>>({})
+const selectedSite = ref<Website | undefined>()
 const loggedIn = ref(isDemo || api.isAuthenticated)
 const loading = ref(false)
+const detailLoading = ref(false)
+const metricLoading = ref<MetricType>()
+const realtimeLoading = ref(false)
 const error = ref('')
 const message = ref('')
 const autoRefresh = ref(false)
@@ -59,20 +63,31 @@ watch(page, (value) => { if (value === 'realtime') loadRealtime() })
 watch([range, periodOffset], () => {
   if (!loggedIn.value) return
   if (isDemo) {
-    snapshots.value = Object.fromEntries(websites.value.map((site, index) =>
-      [site.id, demoPeriod(demoSnapshots[site.id], index, range.value, periodOffset.value)]))
+    if (demoData) snapshots.value = Object.fromEntries(websites.value.map((site, index) =>
+      [site.id, demoData!.demoPeriod(demoData!.demoSnapshots[site.id], index, range.value, periodOffset.value)]))
   } else loadAnalytics()
 })
 
 async function start(): Promise<void> {
   if (!loggedIn.value) return
-  if (!isDemo && api.isAuthenticated) {
+  if (isDemo) {
+    demoData = await demoModulePromise
+    websites.value = demoData?.demoWebsites ?? []
+    snapshots.value = { ...(demoData?.demoSnapshots ?? {}) }
+    realtime.value = Object.fromEntries(websites.value.map(site => [site.id, demoData!.createDemoRealtime(site.id)]))
+    selectedSite.value = websites.value[0]
+    return
+  }
+  if (api.isAuthenticated) {
     try {
-      user.value = await api.verifySession()
       await loadWebsites()
-    } catch {
-      api.logout()
-      loggedIn.value = false
+    } catch (cause) {
+      if ((cause as { status?: number }).status === 401) {
+        api.logout()
+        loggedIn.value = false
+      } else {
+        reportError(cause)
+      }
     }
   }
 }
@@ -85,9 +100,7 @@ async function login(username: string, password: string): Promise<void> {
     if (result.requiresTwoFactor && result.partialToken) {
       const code = window.prompt('请输入 Umami 双因素验证码')
       if (!code) throw new Error('需要双因素验证码')
-      user.value = await api.verifyTwoFactor(result.partialToken, code)
-    } else {
-      user.value = result.user
+      await api.verifyTwoFactor(result.partialToken, code)
     }
     loggedIn.value = true
     await loadWebsites()
@@ -110,39 +123,57 @@ async function loadWebsites(): Promise<void> {
 
 let analyticsRequest = 0
 let detailRequest = 0
+let detailLoadedKey = ''
 
 async function loadSiteDetailMetrics(site: Website): Promise<void> {
   if (isDemo) return
   const request = ++detailRequest
   const { startAt, endAt } = dateRange(range.value, periodOffset.value)
+  const loadedKey = `${site.id}:${range.value}:${periodOffset.value}`
+  if (detailLoadedKey === loadedKey) return
+  detailLoading.value = true
   try {
-    const metrics = await api.getSiteMetrics(site, startAt, endAt)
+    const metrics = await api.getSiteMetrics(site, startAt, endAt, [], detailMetricTypes, cacheTtl(range.value, periodOffset.value))
     if (request !== detailRequest) return
     const existing = snapshots.value[site.id]
     if (existing) {
-      snapshots.value = { ...snapshots.value, [site.id]: { ...existing, metrics } }
+      snapshots.value = { ...snapshots.value, [site.id]: { ...existing, metrics: { ...existing.metrics, ...metrics } } }
     }
+    detailLoadedKey = loadedKey
   } catch (cause) {
-    if (request === detailRequest) reportError(cause)
+    if (request === detailRequest && !isAbortError(cause)) reportError(cause)
+  } finally {
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 
 async function loadAnalytics(forceRefresh = false): Promise<void> {
   if (forceRefresh) api.clearCache()
+  detailLoadedKey = ''
   const request = ++analyticsRequest
   loading.value = true
   error.value = ''
+  snapshots.value = {}
   try {
     const { startAt, endAt } = dateRange(range.value, periodOffset.value)
-    const data = await Promise.all(websites.value.map(site => api.getOverviewSnapshot(site, startAt, endAt, rangeUnit(range.value))))
+    const ttlMs = cacheTtl(range.value, periodOffset.value)
+    await Promise.allSettled(websites.value.map(async site => {
+      try {
+        const item = isDemo
+          ? demoData!.demoPeriod(demoData!.demoSnapshots[site.id], websites.value.indexOf(site), range.value, periodOffset.value)
+          : await api.getOverviewSnapshot(site, startAt, endAt, rangeUnit(range.value), ttlMs)
+        if (request === analyticsRequest) snapshots.value = { ...snapshots.value, [item.website.id]: item }
+      } catch (cause) {
+        if (request === analyticsRequest && !isAbortError(cause)) reportError(cause)
+      }
+    }))
     if (request !== analyticsRequest) return
-    snapshots.value = Object.fromEntries(data.map(item => [item.website.id, item]))
     refreshAt.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
     if (page.value === 'site' && selectedSite.value) {
       void loadSiteDetailMetrics(selectedSite.value)
     }
   } catch (cause) {
-    if (request === analyticsRequest) reportError(cause)
+    if (request === analyticsRequest && !isAbortError(cause)) reportError(cause)
   } finally {
     if (request === analyticsRequest) loading.value = false
   }
@@ -160,26 +191,29 @@ async function applyFilters(filters: MetricFilter[]) {
   filteredSnapshot.value = undefined
   if (!site || !filters.length) return
   if (isDemo) {
-    filteredSnapshot.value = filterDemo(snapshots.value[site.id], filters)
+    filteredSnapshot.value = demoData!.filterDemo(snapshots.value[site.id], filters)
     return
   }
   const { startAt, endAt } = dateRange(range.value, periodOffset.value)
   try {
-    const result = await api.getSnapshot(site, startAt, endAt, rangeUnit(range.value), filters)
+    const result = await api.getSnapshot(site, startAt, endAt, rangeUnit(range.value), filters, cacheTtl(range.value, periodOffset.value))
     if (request === filterRequest) filteredSnapshot.value = result
   } catch (cause) {
-    if (request === filterRequest) reportError(cause)
+    if (request === filterRequest && !isAbortError(cause)) reportError(cause)
   }
 }
 
 async function loadRealtime(): Promise<void> {
   const site = selectedSite.value
-  if (!site) return
+  if (!site || document.hidden) return
   error.value = ''
+  realtimeLoading.value = true
   try {
-    realtime.value[site.id] = isDemo ? createDemoRealtime(site.id) : await api.getRealtime(site.id)
+    realtime.value[site.id] = isDemo ? demoData!.createDemoRealtime(site.id) : await api.getRealtime(site.id)
   } catch (cause) {
-    reportError(cause)
+    if (!isAbortError(cause)) reportError(cause)
+  } finally {
+    realtimeLoading.value = false
   }
 }
 
@@ -199,6 +233,26 @@ function selectSite(site: Website): void {
   selectedSite.value = site
   if (page.value === 'realtime') loadRealtime()
 }
+function prefetchSite(site: Website): void {
+  if (isDemo || !loggedIn.value) return
+  const { startAt, endAt } = dateRange(range.value, periodOffset.value)
+  void api.getSiteMetrics(site, startAt, endAt, [], detailMetricTypes, cacheTtl(range.value, periodOffset.value), 'prefetch').catch(() => undefined)
+}
+async function loadMetric(type: MetricType): Promise<void> {
+  const site = selectedSite.value
+  if (!site || isDemo) return
+  const { startAt, endAt } = dateRange(range.value, periodOffset.value)
+  metricLoading.value = type
+  try {
+    const metrics = await api.getSiteMetrics(site, startAt, endAt, [], [type], cacheTtl(range.value, periodOffset.value), `metric:${type}`)
+    const existing = snapshots.value[site.id]
+    if (existing) snapshots.value = { ...snapshots.value, [site.id]: { ...existing, metrics: { ...existing.metrics, ...metrics } } }
+  } catch (cause) {
+    if (!isAbortError(cause)) reportError(cause)
+  } finally {
+    if (metricLoading.value === type) metricLoading.value = undefined
+  }
+}
 function toggleTheme(): void { theme.value = theme.value === 'dark' ? 'light' : 'dark' }
 function logout(): void {
   if (isDemo) {
@@ -206,6 +260,7 @@ function logout(): void {
     return
   }
   api.logout()
+  detailLoadedKey = ''
   loggedIn.value = false
   navigate('overview')
   websites.value = []
@@ -235,8 +290,8 @@ function addWebsite(name: string, domain: string) {
     if (isDemo) {
       const website = { id: `demo-${Date.now()}`, name, domain }
       websites.value.push(website)
-      demoSnapshots[website.id] = { ...demoSnapshots['demo-docs'], website }
-      snapshots.value[website.id] = demoPeriod(demoSnapshots[website.id], websites.value.length - 1, range.value, periodOffset.value)
+      demoData!.demoSnapshots[website.id] = { ...demoData!.demoSnapshots['demo-docs'], website }
+      snapshots.value[website.id] = demoData!.demoPeriod(demoData!.demoSnapshots[website.id], websites.value.length - 1, range.value, periodOffset.value)
       selectedSite.value = website
     } else await api.addWebsite(name, domain)
   }, '站点已添加')
@@ -255,10 +310,9 @@ function resetWebsite(site: Website) {
       const snapshot = snapshots.value[site.id]
       snapshot.stats = { pageviews: 0, visitors: 0, visits: 0, totaltime: 0, bounces: 0, comparison: {} }
       snapshot.series = { views: [], visitors: [] }
-      snapshot.active = 0
       snapshot.metrics = { ...snapshot.metrics }
       for (const type of metricTypes) snapshot.metrics[type] = []
-      demoSnapshots[site.id] = snapshot
+      demoData!.demoSnapshots[site.id] = snapshot
     } else await api.resetWebsite(site.id)
   }, '站点数据已重置')
 }
@@ -286,8 +340,16 @@ async function updatePassword(current: string, next: string) {
   }
 }
 
+function handleVisibilityChange(): void {
+  if (page.value === 'realtime' && !document.hidden) void loadRealtime()
+}
+
 onMounted(start)
-onUnmounted(() => window.clearInterval(refreshTimer))
+onMounted(() => document.addEventListener('visibilitychange', handleVisibilityChange))
+onUnmounted(() => {
+  window.clearInterval(refreshTimer)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
 </script>
 
 <template>
@@ -295,7 +357,7 @@ onUnmounted(() => window.clearInterval(refreshTimer))
   <div v-else class="app-shell">
     <AppShell :page="page" :collapsed="collapsed && !drawerOpen" :drawer-open="drawerOpen" :theme="theme" :demo="isDemo"
       :selected-site="selectedSite" :websites="websites" @navigate="navigate" @toggle-collapse="collapsed = !collapsed"
-      @toggle-theme="toggleTheme" @logout="logout" @close-drawer="drawerOpen = false" @select-site="openSite" />
+      @toggle-theme="toggleTheme" @logout="logout" @close-drawer="drawerOpen = false" @select-site="openSite" @prefetch-site="prefetchSite" />
     <main class="main-content">
       <header class="mobile-topbar">
         <button class="icon-button" type="button" aria-label="打开导航" @click="drawerOpen = true"><Menu :size="20" /></button>
@@ -305,17 +367,17 @@ onUnmounted(() => window.clearInterval(refreshTimer))
         </button>
       </header>
       <p v-if="error" role="alert" class="form-error">{{ error }}</p>
-      <Transition name="view-fade" mode="out-in">
+      <Transition name="view-fade">
         <OverviewView v-if="page === 'overview'" key="overview" :websites="websites" :snapshots="snapshots" :range="range"
           :range-label="rangeLabel" :loading="loading" :refresh-at="refreshAt" :offset="periodOffset" :demo="isDemo"
           @range="range = $event; periodOffset = 0" @shift="periodOffset += $event"
           @refresh="isDemo ? refreshAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : loadAnalytics(true)"
           @open-site="openSite" />
         <SiteDetailView v-else-if="page === 'site' && selectedSite && selectedSnapshot" key="site"
-          :site="selectedSite" :snapshot="selectedSnapshot" :range="range" :range-label="rangeLabel" :demo="isDemo"
-          @filters="applyFilters" @back="navigate('overview')" />
+          :site="selectedSite" :snapshot="selectedSnapshot" :range="range" :range-label="rangeLabel" :demo="isDemo" :loading="detailLoading" :loading-metric="metricLoading"
+          @filters="applyFilters" @metric="loadMetric" @back="navigate('overview')" />
         <RealtimeView v-else-if="page === 'realtime' && selectedSite && selectedRealtime" key="realtime"
-          :websites="websites" :selected="selectedSite" :snapshot="selectedRealtime" :refreshing="loading"
+          :websites="websites" :selected="selectedSite" :snapshot="selectedRealtime" :realtime-loading="realtimeLoading"
           :auto-refresh="autoRefresh" @select-site="selectSite" @toggle-auto="autoRefresh = !autoRefresh" @refresh="loadRealtime" />
         <SettingsView v-else-if="page === 'settings'" key="settings" :websites="websites" :demo="isDemo" :busy="saving" :message="message"
           @add="addWebsite" @update="updateWebsite" @reset="resetWebsite" @remove="removeWebsite"

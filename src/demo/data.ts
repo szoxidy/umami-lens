@@ -19,7 +19,7 @@ export const demoSnapshots: Record<string, SiteSnapshot> = Object.fromEntries(de
   const average = 90 + index * 22
   const previousAverage = 84 + index * 20
   const stats = { pageviews: base * 12, visitors: base, visits: base * 2, bounces: Math.round(base * 0.28), totaltime: base * 2 * average, comparison: { pageviews: base * 10.6, visitors: base * 0.92, visits: base * 1.85, bounces: base * 0.3, totaltime: base * 1.85 * previousAverage } }
-  return [website.id, { website, stats, series: createSeries(base * 12 / 30, index), metrics: createMetrics(index), active: index === 3 ? 0 : 3 + index * 2 }]
+  return [website.id, { website, stats, series: createSeries(base * 12 / 30, index), metrics: createMetrics(index) }]
 }))
 
 export function createDemoRealtime(siteId: string): RealtimeSnapshot {
@@ -33,7 +33,7 @@ export function createDemoRealtime(siteId: string): RealtimeSnapshot {
     { type: 'event', value: 'copy_script', time: timestamp - 68000 },
     { type: 'path', value: '/', time: timestamp - 96000 },
   ]
-  return { activity, active: demoSnapshots[siteId].active, countries: metricRows(['CN', 'US', 'JP', 'DE'], [base * 2.8, base * 1.6, base * 0.8, base * 0.4]), urls: metricRows(['/pricing', '/', '/docs/getting-started', '/changelog'], [24, 19, 12, 8]), referrers: metricRows(['direct', 'search', 'github.com', 'newsletter'], [26, 14, 10, 6]), events: metricRows(['signup', 'download', 'copy_script', 'search'], [12, 9, 6, 4]), series: createSeries(base, index, 30, 60000, Date.now()), totals: { views: base * 4, visitors: base }, timestamp }
+  return { activity, active: index === 3 ? 0 : 3 + index * 2, countries: metricRows(['CN', 'US', 'JP', 'DE'], [base * 2.8, base * 1.6, base * 0.8, base * 0.4]), urls: metricRows(['/pricing', '/', '/docs/getting-started', '/changelog'], [24, 19, 12, 8]), referrers: metricRows(['direct', 'search', 'github.com', 'newsletter'], [26, 14, 10, 6]), events: metricRows(['signup', 'download', 'copy_script', 'search'], [12, 9, 6, 4]), series: createSeries(base, index, 30, 60000, Date.now()), totals: { views: base * 4, visitors: base }, timestamp }
 }
 
 export function demoPeriod(snapshot: SiteSnapshot, index: number, range: RangeKey, offset: number) {

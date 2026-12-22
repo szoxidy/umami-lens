@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
+const faviconIndexCache = new Map<string, number>()
+
 const props = withDefaults(defineProps<{
   name: string
   domain?: string
@@ -32,11 +34,11 @@ const candidates = computed<Candidate[]>(() => {
   ]
 })
 
-const index = ref(0)
+const index = ref(faviconIndexCache.get(host.value) ?? 0)
 const loaded = ref(false)
 
 watch(candidates, () => {
-  index.value = 0
+  index.value = faviconIndexCache.get(host.value) ?? 0
   loaded.value = false
 })
 
@@ -50,14 +52,20 @@ const hue = computed(() => {
 
 function onLoad(event: Event) {
   const img = event.target as HTMLImageElement
-  if (img.naturalWidth >= 12 && img.naturalHeight >= 12) loaded.value = true
+  if (img.naturalWidth >= 12 && img.naturalHeight >= 12) {
+    loaded.value = true
+    faviconIndexCache.set(host.value, index.value)
+  }
   else onError()
 }
 
 function onError() {
   loaded.value = false
   if (index.value + 1 < candidates.value.length) index.value += 1
-  else index.value = candidates.value.length
+  else {
+    index.value = candidates.value.length
+    faviconIndexCache.set(host.value, index.value)
+  }
 }
 </script>
 

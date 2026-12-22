@@ -1,7 +1,9 @@
 import type { RangeKey } from '../types'
 
+const numberFormatter = new Intl.NumberFormat('zh-CN')
+
 export function formatNumber(value: number): string {
-  return new Intl.NumberFormat('zh-CN').format(Math.round(value))
+  return numberFormatter.format(Math.round(value))
 }
 
 export function formatPercent(value: number): string {
@@ -33,7 +35,9 @@ export function rangeUnit(range: RangeKey): 'hour' | 'day' {
 
 export function dateRange(range: RangeKey, offset = 0, now = Date.now()): { startAt: number; endAt: number } {
   const duration = rangeDuration(range)
-  const endAt = now - offset * duration
+  const bucket = range === '24h' ? 60_000 : 5 * 60_000
+  const stableEnd = Math.floor(now / bucket) * bucket
+  const endAt = stableEnd - offset * duration
   return { startAt: endAt - duration, endAt }
 }
 

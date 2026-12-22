@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Filter, X } from 'lucide-vue-next'
+import { ArrowLeft, Filter, X } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import TrendChart from '../charts/TrendChart.vue'
 import WorldMapCard from '../charts/WorldMapCard.vue'
@@ -9,8 +9,8 @@ import SiteAvatar from '../components/SiteAvatar.vue'
 import type { MetricFilter, MetricType, RangeKey, SiteSnapshot, Website } from '../types'
 import { localizeMetric, metricLabels } from '../utils/labels'
 
-const props = defineProps<{ site: Website; snapshot: SiteSnapshot; range: RangeKey; rangeLabel: string; demo: boolean }>()
-const emit = defineEmits<{ back: []; filters: [filters: MetricFilter[]] }>()
+const props = defineProps<{ site: Website; snapshot: SiteSnapshot; range: RangeKey; rangeLabel: string; demo: boolean; loading?: boolean; loadingMetric?: MetricType }>()
+const emit = defineEmits<{ back: []; filters: [filters: MetricFilter[]]; metric: [type: MetricType] }>()
 const filters = ref<MetricFilter[]>([])
 const groups = [
   { title: '页面', tabs: ['path', 'entry', 'exit'] },
@@ -38,12 +38,16 @@ function selectFilter(filter: MetricFilter) {
   const active = filters.value.some(item => item.type === filter.type && item.value === filter.value)
   setFilters(active ? other : [...other, filter])
 }
+
+function selectTab(index: number, type: MetricType) {
+  selected.value[index] = type
+  emit('metric', type)
+}
 </script>
 
 <template>
   <section class="view-stack">
-    <Transition name="site-swap" mode="out-in">
-      <header :key="site.id" class="page-heading page-heading--site">
+    <header class="page-heading page-heading--site">
         <div class="page-heading__site-title">
           <button class="icon-button" aria-label="返回总览" type="button" @click="emit('back')"><ArrowLeft :size="18" /></button>
           <SiteAvatar :name="site.name" :domain="site.domain" :size="36" :demo="demo" />
@@ -52,11 +56,7 @@ function selectFilter(filter: MetricFilter) {
             <p><span translate="no" class="notranslate">{{ site.domain }}</span> · {{ rangeLabel }}</p>
           </div>
         </div>
-        <span class="online-pill online-pill--large" :class="{ 'online-pill--empty': !snapshot.active }">
-          {{ snapshot.active ? `当前 ${snapshot.active} 位访客` : '当前无访客' }}
-        </span>
       </header>
-    </Transition>
     <div v-if="filters.length" class="filter-bar">
       <Filter :size="16" />
       <button v-for="filter in filters" :key="filter.type" class="filter-chip" type="button" @click="selectFilter(filter)">
@@ -72,8 +72,7 @@ function selectFilter(filter: MetricFilter) {
       <MetricCard label="跳出率" :value="(snapshot.stats.bounces / Math.max(snapshot.stats.visits, 1)) * 100" :previous="snapshot.stats.comparison.visits ? (Number(snapshot.stats.comparison.bounces || 0) / Number(snapshot.stats.comparison.visits)) * 100 : undefined" percentage icon="bounce" />
       <MetricCard label="平均访问时长" :value="averageDuration" :previous="snapshot.stats.comparison.visits ? Number(snapshot.stats.comparison.totaltime || 0) / Number(snapshot.stats.comparison.visits) : undefined" :duration="true" icon="duration" />
     </div>
-    <Transition name="site-swap" mode="out-in">
-      <div :key="site.id" class="site-detail-body">
+    <div>
         <article class="chart-card">
           <header class="card-heading">
             <h2>流量趋势</h2>
@@ -82,19 +81,18 @@ function selectFilter(filter: MetricFilter) {
           <TrendChart :primary="snapshot.series.views" :secondary="snapshot.series.visitors" :range="range" />
         </article>
         <div class="section-heading"><h2>访问明细</h2></div>
-        <WorldMapCard :countries="snapshot.metrics.country" :regions="snapshot.metrics.region" @select="selectFilter" />
+        <WorldMapCard :countries="snapshot.metrics.country" :regions="snapshot.metrics.region" @select="selectFilter" @need-region="emit('metric', 'region')" />
         <div class="detail-grid">
           <MetricListCard v-for="(group, index) in groups" :key="group.title"
             :type="selected[index]" :title="group.title" :rows="snapshot.metrics[selected[index]]"
-            :active="filters.find(filter => filter.type === selected[index])?.value"
+            :active="filters.find(filter => filter.type === selected[index])?.value" :loading="loading || loadingMetric === selected[index]"
             :interactive="demo || selected[index] !== 'channel'" @select="selectFilter">
             <template v-if="group.tabs.length > 1" #header-tabs>
               <button v-for="tab in group.tabs" :key="tab" :aria-pressed="selected[index] === tab"
-                type="button" @click="selected[index] = tab">{{ metricLabels[tab] }}</button>
+                 type="button" @click="selectTab(index, tab)">{{ metricLabels[tab] }}</button>
             </template>
           </MetricListCard>
         </div>
       </div>
-    </Transition>
   </section>
 </template>

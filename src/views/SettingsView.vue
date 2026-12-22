@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy, Globe2, Pencil, Plus, RotateCcw, Save, Trash2 } from 'lucide-vue-next'
+import { Check, Copy, Globe2, Pencil, Plus, RotateCcw, Save, Trash2 } from '@lucide/vue'
 import { umamiBase } from '../api/client'
 import { computed, ref, watch } from 'vue'
 import ModalDialog from '../components/ModalDialog.vue'

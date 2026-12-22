@@ -488,7 +488,6 @@ button:disabled { cursor: not-allowed; opacity: .6; }
   .detail-grid { grid-template-columns: 1fr; }
 }
 
-.site-detail-body { display: block; }
 .brand-logo { display: block; flex: none; color: #cad8ea; }
 .brand-logo__bg { fill: #222d3e; stroke: #344359; stroke-width: 1.1; }
 .brand-logo__dot { fill: #7ea3cc; }
@@ -509,10 +508,6 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .view-fade-leave-active { transition: opacity .11s ease-in, transform .11s ease-in; }
 .view-fade-enter-from { opacity: 0; transform: translateY(6px); }
 .view-fade-leave-to { opacity: 0; transform: translateY(-4px); }
-.site-swap-enter-active { transition: opacity .18s cubic-bezier(.22, 1, .36, 1), transform .18s cubic-bezier(.22, 1, .36, 1); }
-.site-swap-leave-active { transition: opacity .1s ease-in, transform .1s ease-in; }
-.site-swap-enter-from { opacity: 0; transform: translateY(5px); }
-.site-swap-leave-to { opacity: 0; transform: translateY(-3px); }
 
 @media (hover: hover) {
   .button--secondary:hover { background: var(--button-secondary-hover); }

@@ -1,11 +1,25 @@
-import { normalizeActivity, normalizeRealtimeCounts, normalizePoints, normalizeMetricRows, normalizeStats, normalizeWebsites } from '../utils/normalize'
-import { metricTypes, type AuthUser, type MetricFilter, type RealtimeSnapshot, type SiteSnapshot, type Website } from '../types'
+import { normalizeActivity, normalizeMetricRows, normalizePoints, normalizeRealtimeCounts, normalizeStats, normalizeWebsites } from '../utils/normalize'
+import { metricTypes, type AuthUser, type MetricFilter, type MetricType, type RangeKey, type RealtimeSnapshot, type SiteSnapshot, type Website } from '../types'
 
 const proxy = import.meta.env.DEV && import.meta.env.VITE_PROXY_TARGET?.trim()
 const configuredBase = proxy ? '' : import.meta.env.VITE_UMAMI_URL?.trim().replace(/\/+$/, '') || ''
-export const umamiBase = proxy || configuredBase || window.location.origin
+const browserOrigin = typeof window === 'undefined' ? '' : window.location.origin
+export const umamiBase = proxy || configuredBase || browserOrigin
 
-const CACHE_TTL_MS = 60_000
+const DEFAULT_TTL_MS = 60_000
+const REALTIME_TTL_MS = 5_000
+const MAX_CACHE_ENTRIES = 160
+export const detailMetricTypes: MetricType[] = ['country', 'path', 'referrer', 'browser', 'event']
+
+export function cacheTtl(range: RangeKey, offset = 0): number {
+  if (offset > 0) return 10 * 60_000
+  return range === '24h' ? 30_000 : 60_000
+}
+
+export function isAbortError(cause: unknown): boolean {
+  return (typeof DOMException !== 'undefined' && cause instanceof DOMException && cause.name === 'AbortError')
+    || (cause instanceof Error && cause.name === 'AbortError')
+}
 
 function emptyMetrics(): SiteSnapshot['metrics'] {
   const metrics = {} as SiteSnapshot['metrics']
@@ -13,10 +27,14 @@ function emptyMetrics(): SiteSnapshot['metrics'] {
   return metrics
 }
 
+type CacheEntry = { data: unknown; freshUntil: number; staleUntil: number }
+type RequestContext = { controller: AbortController; slot: string; pending: number }
+
 export class ApiClient {
-  private token: string | null = localStorage.getItem('umami-lens-token')
-  private cache = new Map<string, { data: unknown; expiresAt: number }>()
-  private inFlight = new Map<string, Promise<unknown>>()
+  private token: string | null = typeof localStorage === 'undefined' ? null : localStorage.getItem('umami-lens-token')
+  private cache = new Map<string, CacheEntry>()
+  private inFlight = new Map<string, { promise: Promise<unknown>; signal: AbortSignal }>()
+  private slots = new Map<string, AbortController>()
 
   constructor(private readonly baseUrl = configuredBase) {}
 
@@ -45,80 +63,63 @@ export class ApiClient {
     return payload.user as AuthUser | undefined
   }
 
-  async verifySession(): Promise<AuthUser> {
-    return this.request<AuthUser>('/api/auth/verify', { method: 'POST' })
-  }
-
   logout(): void {
     this.token = null
     this.clearCache()
-    localStorage.removeItem('umami-lens-token')
+    for (const controller of this.slots.values()) controller.abort()
+    this.slots.clear()
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('umami-lens-token')
   }
 
   async getWebsites(): Promise<Website[]> {
     return normalizeWebsites(await this.request('/api/me/websites?includeTeams=true&pageSize=100'))
   }
 
-  private buildQuery(startAt: number, endAt: number, filters: MetricFilter[] = []): URLSearchParams {
-    const query = new URLSearchParams({
-      startAt: String(startAt), endAt: String(endAt), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    })
-    for (const { type, value } of filters) {
-      const field = type === 'entry' || type === 'exit' ? 'path' : type
-      query.set(field, value ? `eq.${value}` : 'ns.')
-    }
-    return query
-  }
-
-  async getOverviewSnapshot(website: Website, startAt: number, endAt: number, unit: string): Promise<SiteSnapshot> {
+  async getOverviewSnapshot(website: Website, startAt: number, endAt: number, unit: string, ttlMs = DEFAULT_TTL_MS): Promise<SiteSnapshot> {
     const prefix = `/api/websites/${website.id}`
     const query = this.buildQuery(startAt, endAt)
-    const [stats, series, active] = await Promise.all([
-      this.requestCached(`${prefix}/stats?${query}&compare=prev`),
-      this.requestCached<Record<string, unknown>>(`${prefix}/pageviews?${query}&unit=${unit}`),
-      this.getActive(website.id),
+    const context = this.beginRequest(`overview:${website.id}`)
+    const [stats, series] = await Promise.all([
+      this.requestCached(`${prefix}/stats?${query}&compare=prev`, ttlMs, context),
+      this.requestCached<Record<string, unknown>>(`${prefix}/pageviews?${query}&unit=${unit}`, ttlMs, context),
     ])
     return {
-      website, active, metrics: emptyMetrics(), stats: normalizeStats(stats),
+      website, metrics: emptyMetrics(), stats: normalizeStats(stats),
       series: { views: normalizePoints(series.pageviews), visitors: normalizePoints(series.sessions) },
     }
   }
 
-  async getSiteMetrics(website: Website, startAt: number, endAt: number, filters: MetricFilter[] = []): Promise<SiteSnapshot['metrics']> {
-    const prefix = `/api/websites/${website.id}`
-    const query = this.buildQuery(startAt, endAt, filters)
-    const metrics = emptyMetrics()
-    await Promise.all(metricTypes.map(async type => {
-      const limit = type === 'country' ? 250 : 15
-      metrics[type] = normalizeMetricRows(await this.requestCached(`${prefix}/metrics?${query}&type=${type}&limit=${limit}`))
-    }))
-    return metrics
+  async getSiteMetrics(website: Website, startAt: number, endAt: number, filters: MetricFilter[] = [], types: MetricType[] = detailMetricTypes, ttlMs = DEFAULT_TTL_MS, slot = 'siteDetail'): Promise<Partial<SiteSnapshot['metrics']>> {
+    const context = this.beginRequest(slot)
+    return this.loadSiteMetrics(website, startAt, endAt, filters, types, ttlMs, context)
   }
 
-  async getSnapshot(website: Website, startAt: number, endAt: number, unit: string, filters: MetricFilter[] = []): Promise<SiteSnapshot> {
+  async getSnapshot(website: Website, startAt: number, endAt: number, unit: string, filters: MetricFilter[] = [], ttlMs = DEFAULT_TTL_MS): Promise<SiteSnapshot> {
     const prefix = `/api/websites/${website.id}`
     const query = this.buildQuery(startAt, endAt, filters)
-    const [stats, series, active, metrics] = await Promise.all([
-      this.requestCached(`${prefix}/stats?${query}&compare=prev`),
-      this.requestCached<Record<string, unknown>>(`${prefix}/pageviews?${query}&unit=${unit}`),
-      this.getActive(website.id),
-      this.getSiteMetrics(website, startAt, endAt, filters),
+    const context = this.beginRequest('filters')
+    const types = [...new Set([...detailMetricTypes, ...filters.map(filter => filter.type)])]
+    const [stats, series, partialMetrics] = await Promise.all([
+      this.requestCached(`${prefix}/stats?${query}&compare=prev`, ttlMs, context),
+      this.requestCached<Record<string, unknown>>(`${prefix}/pageviews?${query}&unit=${unit}`, ttlMs, context),
+      this.loadSiteMetrics(website, startAt, endAt, filters, types, ttlMs, context),
     ])
     return {
-      website, active, metrics, stats: normalizeStats(stats),
+      website, metrics: { ...emptyMetrics(), ...partialMetrics }, stats: normalizeStats(stats),
       series: { views: normalizePoints(series.pageviews), visitors: normalizePoints(series.sessions) },
     }
   }
 
-  async getActive(id: string): Promise<number> {
-    const payload = await this.requestCached<Record<string, unknown>>(`/api/websites/${id}/active`, 15_000)
+  async getActive(id: string, context?: RequestContext): Promise<number> {
+    const payload = await this.requestCached<Record<string, unknown>>(`/api/websites/${id}/active`, REALTIME_TTL_MS, context)
     return Number(payload.visitors) || 0
   }
 
   async getRealtime(id: string): Promise<RealtimeSnapshot> {
+    const context = this.beginRequest('realtime')
     const [payload, active] = await Promise.all([
-      this.request<Record<string, unknown>>(`/api/realtime/${id}`),
-      this.getActive(id),
+      this.requestCached<Record<string, unknown>>(`/api/realtime/${id}`, REALTIME_TTL_MS, context),
+      this.getActive(id, context),
     ])
     const series = payload.series as Record<string, unknown> | undefined
     return {
@@ -157,36 +158,89 @@ export class ApiClient {
     await this.request('/api/me/password', { method: 'POST', body: { currentPassword, newPassword } })
   }
 
-  private requestCached<T>(path: string, ttlMs = CACHE_TTL_MS): Promise<T> {
+  private async loadSiteMetrics(website: Website, startAt: number, endAt: number, filters: MetricFilter[], types: MetricType[], ttlMs: number, context: RequestContext): Promise<Partial<SiteSnapshot['metrics']>> {
+    const prefix = `/api/websites/${website.id}`
+    const query = this.buildQuery(startAt, endAt, filters)
+    const metrics: Partial<SiteSnapshot['metrics']> = {}
+    await Promise.all(types.map(async type => {
+      const limit = type === 'country' ? 250 : 15
+      metrics[type] = normalizeMetricRows(await this.requestCached(`${prefix}/metrics?${query}&type=${type}&limit=${limit}`, ttlMs, context))
+    }))
+    return metrics
+  }
+
+  private buildQuery(startAt: number, endAt: number, filters: MetricFilter[] = []): URLSearchParams {
+    const query = new URLSearchParams({
+      startAt: String(startAt), endAt: String(endAt), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    })
+    for (const { type, value } of filters) {
+      const field = type === 'entry' || type === 'exit' ? 'path' : type
+      query.set(field, value ? `eq.${value}` : 'ns.')
+    }
+    return query
+  }
+
+  private beginRequest(slot: string): RequestContext {
+    this.slots.get(slot)?.abort()
+    const context = { slot, controller: new AbortController(), pending: 0 }
+    this.slots.set(slot, context.controller)
+    return context
+  }
+
+  private requestCached<T>(path: string, ttlMs = DEFAULT_TTL_MS, context = this.beginRequest(path)): Promise<T> {
+    const now = Date.now()
     const hit = this.cache.get(path)
-    if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.data as T)
-    const pending = this.inFlight.get(path)
-    if (pending) return pending as Promise<T>
-    const promise = this.request<T>(path).then(data => {
-      this.cache.set(path, { data, expiresAt: Date.now() + ttlMs })
+    if (hit) {
+      this.cache.delete(path)
+      this.cache.set(path, hit)
+      if (hit.freshUntil > now) return Promise.resolve(hit.data as T)
+      if (hit.staleUntil > now) {
+        void this.fetchCached<T>(path, ttlMs, context).catch(() => undefined)
+        return Promise.resolve(hit.data as T)
+      }
+      this.cache.delete(path)
+    }
+    return this.fetchCached<T>(path, ttlMs, context)
+  }
+
+  private fetchCached<T>(path: string, ttlMs: number, context: RequestContext): Promise<T> {
+    const existing = this.inFlight.get(path)
+    if (existing && !existing.signal.aborted) return existing.promise as Promise<T>
+    if (existing) this.inFlight.delete(path)
+    context.pending += 1
+    const promise = this.request<T>(path, { signal: context.controller.signal }).then(data => {
+      const now = Date.now()
+      this.cache.delete(path)
+      this.cache.set(path, { data, freshUntil: now + ttlMs, staleUntil: now + ttlMs * 4 })
+      while (this.cache.size > MAX_CACHE_ENTRIES) this.cache.delete(this.cache.keys().next().value as string)
       return data
     }).finally(() => {
-      this.inFlight.delete(path)
+      if (this.inFlight.get(path)?.promise === promise) this.inFlight.delete(path)
+      context.pending -= 1
+      if (context.pending === 0 && this.slots.get(context.slot) === context.controller) this.slots.delete(context.slot)
     })
-    this.inFlight.set(path, promise)
+    this.inFlight.set(path, { promise, signal: context.controller.signal })
     return promise
   }
 
   private setToken(token: string): void {
     this.token = token
-    localStorage.setItem('umami-lens-token', token)
+    if (typeof localStorage !== 'undefined') localStorage.setItem('umami-lens-token', token)
   }
 
-  private async request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  private async request<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: options.method ?? 'GET',
       headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
     })
     const payload: unknown = await response.json().catch(() => null)
     if (!response.ok) {
       const message = payload && typeof payload === 'object' && 'message' in payload ? String((payload as Record<string, unknown>).message) : `请求失败（${response.status}）`
-      throw new Error(message)
+      const error = new Error(message) as Error & { status?: number }
+      error.status = response.status
+      throw error
     }
     return payload as T
   }

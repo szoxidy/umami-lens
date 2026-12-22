@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-vue-next'
+import { ArrowDownRight, ArrowUpRight, Minus } from '@lucide/vue'
 import { computed } from 'vue'
 import { formatChange, formatDuration, formatNumber } from '../utils/format'
 import { useAnimatedNumber } from '../utils/useAnimatedNumber'

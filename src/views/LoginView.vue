@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Eye, EyeOff, LineChart, ShieldCheck } from 'lucide-vue-next'
+import { ArrowRight, Eye, EyeOff, LineChart, ShieldCheck } from '@lucide/vue'
 import { ref } from 'vue'
 import BrandMark from '../components/BrandMark.vue'
 

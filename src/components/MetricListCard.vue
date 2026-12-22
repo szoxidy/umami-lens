@@ -5,7 +5,7 @@ import { localizeMetric, metricLabels } from '../utils/labels'
 import { formatNumber, formatPercent } from '../utils/format'
 import DimensionIcon from './DimensionIcon.vue'
 
-const props = defineProps<{ interactive: boolean; type: MetricType; rows: MetricRow[]; active?: string; title?: string }>()
+const props = defineProps<{ interactive: boolean; type: MetricType; rows: MetricRow[]; active?: string; title?: string; loading?: boolean }>()
 defineEmits<{ select: [filter: MetricFilter] }>()
 const total = computed(() => props.rows.reduce((sum, row) => sum + row.y, 0))
 </script>
@@ -22,6 +22,7 @@ const total = computed(() => props.rows.reduce((sum, row) => sum + row.y, 0))
       <span class="metric-row__value">{{ formatNumber(row.y) }}</span>
       <span class="metric-row__percent">{{ formatPercent((row.y / Math.max(total, 1)) * 100) }}</span>
     </button>
-    <p v-if="!rows.length" class="list-empty">暂无数据</p>
+    <p v-if="!rows.length && loading" class="list-empty">加载中…</p>
+    <p v-else-if="!rows.length" class="list-empty">暂无数据</p>
   </article>
 </template>

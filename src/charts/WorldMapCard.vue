@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Globe2, Minus, Plus, RotateCcw } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { Globe2, Minus, Plus, RotateCcw } from '@lucide/vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { WORLD_MAP_FEATURES } from '../data/worldMap'
 import { countryFocusPreset, getRegionPoint, MAP_PRESETS, projectLonLat, type MapViewportPreset } from '../data/regionCoords'
 import type { MetricRow } from '../types'
@@ -14,7 +14,7 @@ const MIN_ZOOM = 1
 const MAX_ZOOM = 6
 
 const props = defineProps<{ countries: MetricRow[]; regions: MetricRow[] }>()
-const emit = defineEmits<{ select: [filter: { type: 'country' | 'region'; value: string }] }>()
+const emit = defineEmits<{ select: [filter: { type: 'country' | 'region'; value: string }]; needRegion: [] }>()
 
 const mode = ref<'country' | 'region'>('country')
 const hoveredCountry = ref<string>()
@@ -27,29 +27,42 @@ const ranking = ref<HTMLElement>()
 // Track exact rendered SVG box so 1:1 panning, wheel zooming, and constant-px bubbles stay locked.
 const stageW = ref(720)
 const stageH = ref(340)
+const hostLeft = ref(0)
+const hostTop = ref(0)
 let resizeObserver: ResizeObserver | undefined
+const regionRequested = ref(false)
+const zoom = ref(1)
+const cx = ref(MAP_W / 2)
+const cy = ref(MAP_H / 2)
+const dragging = ref(false)
 
 onMounted(() => {
-  const el = svgRef.value
+   const el = mapHost.value
   if (!el) return
   const syncSize = () => {
     const rect = el.getBoundingClientRect()
     if (rect.width > 40 && rect.height > 40) {
       stageW.value = rect.width
       stageH.value = rect.height
+       hostLeft.value = rect.left
+       hostTop.value = rect.top
     }
   }
   syncSize()
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(syncSize)
-    resizeObserver.observe(el)
+   resizeObserver.observe(el)
   }
 })
 
-const zoom = ref(1)
-const cx = ref(MAP_W / 2)
-const cy = ref(MAP_H / 2)
-const dragging = ref(false)
+watch(() => props.regions.length, length => { if (length) regionRequested.value = true })
+watch(zoom, value => {
+  if (value >= 1.65 && !regionRequested.value) {
+    regionRequested.value = true
+    emit('needRegion')
+  }
+})
+
 let dragStart: { x: number; y: number; cx: number; cy: number; moved: boolean } | null = null
 let animFrame = 0
 
@@ -285,10 +298,9 @@ function highlightFromRow(row: MetricRow) {
 }
 
 function placeTooltip(event: PointerEvent, data: { name: string; visitors: number; share: number; sub?: string }) {
-  const box = mapHost.value!.getBoundingClientRect()
   tooltip.value = {
-    x: Math.max(6, Math.min(box.width - 184, event.clientX - box.left + 14)),
-    y: Math.max(6, Math.min(box.height - 76, event.clientY - box.top + 14)),
+    x: Math.max(6, Math.min(stageW.value - 184, event.clientX - hostLeft.value + 14)),
+    y: Math.max(6, Math.min(stageH.value - 76, event.clientY - hostTop.value + 14)),
     ...data,
   }
 }
@@ -328,6 +340,43 @@ function showRegion(event: PointerEvent, point: typeof regionPoints.value[number
     share: point.share,
     sub: point.country ? localizeMetric('country', point.country) : undefined,
   })
+}
+
+function onSvgPointerMove(event: PointerEvent) {
+  if (event.pointerType === 'touch' || dragging.value) return
+  const target = (event.target as Element).closest('[data-region]') as SVGElement | null
+  if (target?.dataset.region) {
+    const point = regionPoints.value.find(item => item.key === target.dataset.region)
+    if (point) showRegion(event, point)
+    return
+  }
+  const country = (event.target as Element).closest('[data-country]') as SVGElement | null
+  if (country?.dataset.country) {
+    const feature = shapes.value.find(item => item.code === country.dataset.country)
+    if (feature) showCountry(event, feature)
+  }
+}
+
+function onSvgClick(event: MouseEvent) {
+  const target = (event.target as Element).closest('[data-region]') as SVGElement | null
+  if (target?.dataset.region) {
+    const point = regionPoints.value.find(item => item.key === target.dataset.region)
+    if (point) onRegionClick(point)
+    return
+  }
+  const country = (event.target as Element).closest('[data-country]') as SVGElement | null
+  if (country?.dataset.country) {
+    const feature = shapes.value.find(item => item.code === country.dataset.country)
+    if (feature) onCountryClick(feature)
+  }
+}
+
+function onSvgDblClick(event: MouseEvent) {
+  const country = (event.target as Element).closest('[data-country]') as SVGElement | null
+  if (country?.dataset.country) {
+    const feature = shapes.value.find(item => item.code === country.dataset.country)
+    if (feature) onCountryDblClick(feature)
+  }
 }
 
 function onCountryClick(feature: typeof shapes.value[number]) {
@@ -411,6 +460,10 @@ function changeMode(next: 'country' | 'region') {
   mode.value = next
   clearHighlight()
   if (ranking.value) ranking.value.scrollTop = 0
+  if (next === 'region' && !regionRequested.value) {
+    regionRequested.value = true
+    emit('needRegion')
+  }
   if (next === 'region' && zoom.value < 1.8) {
     const topRegion = [...props.regions].sort((a, b) => b.y - a.y)[0]
     const topCountry = topRegion?.country || (topRegion ? regionCountry(topRegion.x) : undefined)
@@ -448,19 +501,16 @@ function changeMode(next: 'country' | 'region') {
           </div>
         </div>
 
-        <svg ref="svgRef" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" role="group" aria-label="访客世界地图">
+        <svg ref="svgRef" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" role="group" aria-label="访客世界地图"
+          @pointermove="onSvgPointerMove" @pointerleave="clearHighlight" @click="onSvgClick" @dblclick="onSvgDblClick">
           <g>
             <path v-for="feature in shapes" :key="feature.code" :d="feature.d" class="map-country"
               :data-country="feature.code" :data-level="feature.level" :aria-label="feature.name"
-              :class="{ 'map-country--active': hoveredCountry === feature.code }"
-              @pointermove="showCountry($event, feature)" @pointerleave="clearHighlight()"
-              @click="onCountryClick(feature)" @dblclick="onCountryDblClick(feature)" />
+              :class="{ 'map-country--active': hoveredCountry === feature.code }" />
           </g>
           <g v-if="regionPoints.length" class="map-regions-layer">
-            <g v-for="point in regionPoints" :key="point.key" class="map-region-point"
-              :class="{ 'map-region-point--active': hoveredRegion === point.key }"
-              @pointermove.stop="showRegion($event, point)" @pointerleave.stop="clearHighlight()"
-              @click.stop="onRegionClick(point)">
+            <g v-for="point in regionPoints" :key="point.key" class="map-region-point" :data-region="point.key"
+              :class="{ 'map-region-point--active': hoveredRegion === point.key }">
               <circle :cx="point.x" :cy="point.y" :r="point.r * 1.65" class="map-region-halo" />
               <circle :cx="point.x" :cy="point.y" :r="point.r" class="map-region-dot" />
             </g>

@@ -51,7 +51,6 @@ export type SiteSnapshot = {
   stats: SiteStats
   series: Series
   metrics: Record<MetricType, MetricRow[]>
-  active: number
 }
 
 export type RealtimeSnapshot = {
