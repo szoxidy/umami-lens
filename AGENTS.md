@@ -11,7 +11,7 @@ Designed to completely replace the native Umami web UI while talking exclusively
 4. **All Websites Equal**: Overview aggregates all sites with individual sparkline cards; every website opens the exact same full-featured Site Detail view (no single-site hardcoding).
 5. **Visual Aesthetic (Scheme A — Restrained Workbench)**:
    - Light + Dark themes both carefully tuned, with manual toggle + system preference default;
-   - Tabular numerals (`tabular-nums`), symmetric padding, unified `12px` card radius, `lucide-vue-next` icons;
+   - Tabular numerals (`tabular-nums`), symmetric padding, unified `12px` card radius, `@lucide/vue` icons;
    - KPI cards must never clip duration/number text (e.g. `1m 30s`, `3m 43s`, `12,480`);
    - No harsh pure-white borders in dark mode, no cheap neon emerald, no developer/debug prose in UI.
 6. **Clean Engineering**:

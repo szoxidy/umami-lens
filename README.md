@@ -1,28 +1,35 @@
 # Umami Lens
 
-Umami Lens 是一个独立的 Vue 3 + Vite + TypeScript 分析工作台，面向自托管 Umami 3.5+。它通过 Umami 官方 `/api/*` REST 接口读取统计数据，提供总览、单站详情、实时动态与站点设置。
+Umami Lens 是一个独立的 Vue 3 + Vite 8 + TypeScript 分析工作台，面向自托管 Umami 3.5+。它通过 Umami 官方 `/api/*` REST 接口读取统计数据，提供全站总览、单站详情、实时动态与站点设置，不耦合个人域名，clone 即可对接自己的 Umami 实例。
+
+## 界面预览
+
+![浅色模式总览](.github/previews/overview-light.webp)
+
+![深色模式总览](.github/previews/overview-dark.webp)
+
+*截图来自本地演示模式（`?demo=1`），使用内置虚构示例数据。*
 
 ## 特性
 
-- 全站聚合 KPI、周期对比、站点平权卡片与站点下钻
-- 原生 SVG 双线面积图与 sparkline，支持鼠标和触控十字准线
-- 登录、双因素验证、会话恢复和退出登录
-- 站点添加、编辑、追踪代码复制、数据重置、删除和账号密码修改
-- `?demo=1` 内置六个站点和事件数据，浏览器打开即可体验完整界面
-- 亮色和暗色主题，桌面导航和移动端抽屉适配
-- `VITE_ALLOW_INDEX=false` 默认关闭搜索引擎索引
+- **全站聚合与平权下钻**：全站 KPI、周期对比、单站 Sparkline 卡片与完整站点详情视图
+- **原生零抖动 SVG 图表**：自研双线面积图、迷你趋势线与世界地图（切站复用地图 SVG 节点），支持鼠标与触控十字准线
+- **按需加载与请求收口**：时间窗量化、LRU/SWR 缓存、隐藏 Tab 懒拉、路由与演示数据分包，使用 `@lucide/vue` 图标
+- **完整会话与管理**：支持登录、双因素验证、会话恢复、退出登录，以及站点增删改、追踪代码复制、数据重置与密码修改
+- **零后端演示模式**：访问 `?demo=1` 即可用内置六个示例站点体验全部界面与图表交互
+- **主题与隐私**：浅色 / 深色双主题（跟随系统 + 手动切换），桌面侧栏与移动端抽屉适配，`VITE_ALLOW_INDEX=false` 默认禁止搜索引擎索引
 
 ## 开始使用
 
+需要 Node.js 22+ 与 pnpm：
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 copy .env.example .env
 pnpm dev
 ```
 
-在 `.env` 中设置 `VITE_UMAMI_URL`。开发环境使用代理或反向代理将 `/api/` 转发到你的 Umami 服务。
-
-本地演示模式可以直接访问 `http://localhost:4173/?demo=1`。
+在 `.env` 中设置 `VITE_UMAMI_URL`。开发环境通过 Vite 代理将 `/api/` 转发到你的 Umami 服务；仅体验界面可直接访问 `http://localhost:4173/?demo=1`。
 
 ## 检查命令
 
