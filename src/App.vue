@@ -15,7 +15,9 @@ const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue
 const SiteDetailView = defineAsyncComponent(() => import('./views/SiteDetailView.vue'))
 
 const api = new ApiClient()
-const isDemo = new URLSearchParams(window.location.search).get('demo') === '1'
+const demoParam = new URLSearchParams(window.location.search).get('demo')
+const defaultDemo = import.meta.env.VITE_DEFAULT_DEMO === 'true'
+const isDemo = demoParam === '1' || (defaultDemo && demoParam !== '0')
 const demoModulePromise = isDemo ? import('./demo/data') : undefined
 let demoData: typeof import('./demo/data') | undefined
 const page = ref<Page>('overview')
@@ -256,7 +258,7 @@ async function loadMetric(type: MetricType): Promise<void> {
 function toggleTheme(): void { theme.value = theme.value === 'dark' ? 'light' : 'dark' }
 function logout(): void {
   if (isDemo) {
-    window.location.assign(window.location.pathname)
+    window.location.assign(defaultDemo ? `${window.location.pathname}?demo=0` : window.location.pathname)
     return
   }
   api.logout()

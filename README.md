@@ -41,7 +41,15 @@ pnpm build
 
 ## 部署
 
-`deploy/openresty.example.conf` 提供静态资源和 `/api/` 反向代理示例。部署前请替换 `server_name`、静态资源目录和 Umami 上游地址。
+### 一键部署公开演示站（Vercel）
+
+仓库已提供 [vercel.json](./vercel.json)。部署公开只读演示站时，在环境变量中设置 `VITE_DEFAULT_DEMO=true` 与 `VITE_ALLOW_INDEX=true`（访客打开根路径即直接进入演示模式，点侧栏「退出演示」或访问 `?demo=0` 可回到登录页）：
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fszoxidy%2Fumami-lens&env=VITE_DEFAULT_DEMO,VITE_ALLOW_INDEX)
+
+### 自托管（OpenResty / Nginx）
+
+`deploy/openresty.example.conf` 提供静态资源和 `/api/` 反向代理示例。部署前请替换 `server_name`、静态资源目录和 Umami 上游地址。自托管部署保持 `VITE_DEFAULT_DEMO=false` 与 `VITE_ALLOW_INDEX=false` 即可。
 
 ## 许可
 
