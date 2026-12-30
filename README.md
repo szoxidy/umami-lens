@@ -2,6 +2,8 @@
 
 Umami Lens 是一个独立的 Vue 3 + Vite 8 + TypeScript 分析工作台，面向自托管 Umami 3.5+。它通过 Umami 官方 `/api/*` REST 接口读取统计数据，提供全站总览、单站详情、实时动态与站点设置，不耦合个人域名，clone 即可对接自己的 Umami 实例。
 
+在线演示（只读演示数据，免登录）：https://umami-lens.vercel.app/
+
 ## 界面预览
 
 ![浅色模式总览](.github/previews/overview-light.webp)
@@ -49,7 +51,7 @@ pnpm build
 
 ### 自托管（OpenResty / Nginx）
 
-`deploy/openresty.example.conf` 提供静态资源和 `/api/` 反向代理示例。部署前请替换 `server_name`、静态资源目录和 Umami 上游地址。自托管部署保持 `VITE_DEFAULT_DEMO=false` 与 `VITE_ALLOW_INDEX=false` 即可。
+`deploy/openresty.example.conf` 提供静态资源、安全响应头、`/api/auth/login` 登录限流（`5r/m`）和 `/api/` 反向代理示例。部署前请替换 `server_name`、静态资源目录和 Umami 上游地址。自托管部署保持 `VITE_DEFAULT_DEMO=false` 与 `VITE_ALLOW_INDEX=false`，并建议在 Umami 后台启用 2FA（TOTP）。
 
 ## 许可
 
